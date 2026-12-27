@@ -235,7 +235,7 @@ let creatorName="";
 const SESSION_KEY="glep-beta-session";
 function rememberSession(){try{sessionStorage.setItem(SESSION_KEY,JSON.stringify({token,creator:creatorName}));}catch{}}
 function forgetSession(){try{sessionStorage.removeItem(SESSION_KEY);}catch{}}
-function restoreSession(){try{const s=JSON.parse(sessionStorage.getItem(SESSION_KEY)||"null");if(s&&/^[a-f0-9]{64}$/.test(s.token||"")&&["Billy","Francesca"].includes(s.creator)){token=s.token;creatorName=s.creator;return true;}}catch{}return false;}
+function restoreSession(){try{const s=JSON.parse(sessionStorage.getItem(SESSION_KEY)||"null");if(s&&/^[a-f0-9]{64}$/.test(s.token||"")&&typeof s.creator==="string"&&s.creator){token=s.token;creatorName=s.creator;return true;}}catch{}return false;}
 function updateAccess(){
  $("entryAccess").hidden=!!token;$("joinAccess").hidden=!!token;
  $("accessIdentity").hidden=!token;$("accessIdentity").textContent=token?"Playing as "+creatorName:"";
@@ -248,7 +248,7 @@ async function ensureAccess(action){
  if(creatorCode.length<6||creatorCode.length>100){field.focus();throw Error("Enter your creator code to "+(action==="join"?"join":"create")+" a room.");}
  const res=await fetch(API,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"login",code:creatorCode})});
  const data=await res.json();
- if(!res.ok||!data.ok||!["Billy","Francesca"].includes(data.creator)||!/^[a-f0-9]{64}$/.test(data.token||""))throw Error(data.error||"Unable to verify your creator code.");
+ if(!res.ok||!data.ok||typeof data.creator!=="string"||!data.creator||!/^[a-f0-9]{64}$/.test(data.token||""))throw Error(data.error||"Unable to verify your creator code.");
  token=data.token;creatorName=data.creator;rememberSession();
  $("entryCreatorCode").value="";$("joinCreatorCode").value="";updateAccess();
 }

@@ -30,19 +30,32 @@ alter table public.glep_catalog_rows enable row level security;
 revoke all on public.glep_catalog_settings, public.glep_catalog_rows from anon, authenticated;
 
 -- Same check as the Card Master edge function: sha256("glep-v1:" + code) of an active admin code.
+-- Wrong codes count toward the guess limit in glep-access.sql (run that file first). Because a failed check must still
+-- be recorded, the functions below answer {"error": ...} instead of raising an error (an error would undo the record).
+create or replace function public.glep_catalog_addr() returns text
+language sql stable set search_path = public, pg_temp as $$
+  select coalesce(nullif(h->>'cf-connecting-ip', ''), nullif(h->>'x-real-ip', ''),
+                  nullif(btrim(split_part(h->>'x-forwarded-for', ',', -1)), ''), 'unknown')
+  from (select coalesce(nullif(current_setting('request.headers', true), ''), '{}')::json as h) x
+$$;
 create or replace function public.glep_catalog_admin_ok(p_code text) returns boolean
-language sql stable security definer set search_path = public, pg_temp as $$
-  select char_length(btrim(coalesce(p_code, ''))) between 6 and 100 and exists (
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare ok boolean;
+begin
+  if not public.glep_code_allowed(public.glep_catalog_addr()) then return false; end if;
+  ok := char_length(btrim(coalesce(p_code, ''))) between 6 and 100 and exists (
     select 1 from public.glep_creator_codes
     where code_hash = encode(sha256(convert_to('glep-v1:' || lower(btrim(p_code)), 'UTF8')), 'hex')
-      and active = true and is_admin = true)
-$$;
-revoke all on function public.glep_catalog_admin_ok(text) from public, anon, authenticated;
+      and active = true and is_admin = true);
+  if not ok then perform public.glep_code_failed(public.glep_catalog_addr(), 'catalog'); end if;
+  return ok;
+end $$;
+revoke all on function public.glep_catalog_admin_ok(text), public.glep_catalog_addr() from public, anon, authenticated;
 
 create or replace function public.glep_catalog_load(p_code text) returns jsonb
-language plpgsql stable security definer set search_path = public, pg_temp as $$
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  if not public.glep_catalog_admin_ok(p_code) then raise exception 'Invalid admin password' using errcode = '28000'; end if;
+  if not public.glep_catalog_admin_ok(p_code) then return jsonb_build_object('error', 'Invalid admin password or too many wrong tries. Wait 15 minutes.'); end if;
   return jsonb_build_object(
     'columns', (select columns from public.glep_catalog_settings where id = 1),
     'rows', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'card_id', card_id, 'data', data, 'position', position, 'updated_at', updated_at) order by position, created_at)
@@ -56,7 +69,7 @@ language plpgsql volatile security definer set search_path = public, pg_temp as 
 declare r public.glep_catalog_rows;
         patch jsonb;
 begin
-  if not public.glep_catalog_admin_ok(p_code) then raise exception 'Invalid admin password' using errcode = '28000'; end if;
+  if not public.glep_catalog_admin_ok(p_code) then return jsonb_build_object('error', 'Invalid admin password or too many wrong tries. Wait 15 minutes.'); end if;
   if p_key is null or p_key !~ '^[a-z0-9_]{1,40}$' then raise exception 'Bad column key'; end if;
   if p_key = 'claude_code' then raise exception 'Only Claude can edit the Code to deploy column'; end if;
   if char_length(coalesce(p_value, '')) > 5000 then raise exception 'Cell is too long (5000 characters max)'; end if;
@@ -75,12 +88,15 @@ begin
   return jsonb_build_object('id', r.id, 'card_id', r.card_id, 'data', r.data, 'position', r.position, 'updated_at', r.updated_at);
 end $$;
 
-create or replace function public.glep_catalog_delete_row(p_code text, p_row_id uuid) returns boolean
+drop function if exists public.glep_catalog_delete_row(text, uuid);  -- used to return boolean; now jsonb
+create function public.glep_catalog_delete_row(p_code text, p_row_id uuid) returns jsonb
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  if not public.glep_catalog_admin_ok(p_code) then raise exception 'Invalid admin password' using errcode = '28000'; end if;
-  delete from public.glep_catalog_rows where id = p_row_id and card_id is null;  -- Deck-card lines are never deleted here
-  return found;
+  if not public.glep_catalog_admin_ok(p_code) then return jsonb_build_object('error', 'Invalid admin password or too many wrong tries. Wait 15 minutes.'); end if;
+  -- Idea lines, and lines whose card is no longer in the Deck (removed or deleted). Lines of Deck cards are kept.
+  delete from public.glep_catalog_rows r where r.id = p_row_id
+    and (r.card_id is null or not exists (select 1 from public.glep_cards c where c.id = r.card_id and c.review_status = 'approved'));
+  return jsonb_build_object('ok', found);
 end $$;
 
 -- The last column holds the code each behavior needs deployed. Only Claude fills it (by SQL you run), so the site
@@ -94,7 +110,7 @@ create or replace function public.glep_catalog_save_columns(p_code text, p_colum
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare c jsonb;
 begin
-  if not public.glep_catalog_admin_ok(p_code) then raise exception 'Invalid admin password' using errcode = '28000'; end if;
+  if not public.glep_catalog_admin_ok(p_code) then return jsonb_build_object('error', 'Invalid admin password or too many wrong tries. Wait 15 minutes.'); end if;
   if jsonb_typeof(p_columns) <> 'array' or jsonb_array_length(p_columns) > 60 then raise exception 'Bad column list'; end if;
   for c in select * from jsonb_array_elements(p_columns) loop
     if jsonb_typeof(c) <> 'object' or coalesce(c->>'key', '') !~ '^[a-z0-9_]{1,40}$'

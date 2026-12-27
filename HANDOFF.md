@@ -32,14 +32,15 @@ Restore point before the redesign: branch snapshot/pre-v3-redesign-2026-10-20 (2
 - backend/beta-room-functions.sql: deployed create/join/leave/status/logout/login-rate-limit RPCs.
 - backend/beta-game.sql: authoritative game state machine and private match table.
 - tests/beta-game.sql: transaction-scoped database integration checks, ending in ROLLBACK.
-- backend/glep-publish/index.ts, backend/glep-card-master/index.ts, backend/glep-feedback/index.ts, backend/glep-game-access/index.ts: other production Edge Function source snapshots.
+- backend/glep-publish/index.ts, backend/glep-card-master/index.ts, backend/glep-feedback/index.ts: other production Edge Function source snapshots.
 
 ## Authentication and room behavior
 Play the Game now opens the Create/Join flow directly. The separate Game lock page has been removed. Creator-code entry and login are inside the room flow; the backend still admits only Billy and Francesca. Do not reintroduce the separate lock screen.
 Each API action validates an opaque bearer session; a hidden page or Origin check is not authentication.
 Existing creator-code hashes stay server-side. Do not request or commit plaintext codes, session tokens, credential hashes, or service-role keys.
 The room/game API has verify_jwt=false because it implements its own opaque-session authentication.
-Game login uses production glep-beta-rooms; glep-game-access is older source retained for reference.
+Game login uses production glep-beta-rooms. The old glep-game-access function was removed from the repo (2026-12); delete it in the Supabase dashboard if it is still deployed.
+Wrong-code limit and permission flags (can_play, can_review_feedback): backend/glep-access.sql (2026-12).
 Rooms support two sessions, create/join/leave/status/logout, polling, atomic room creation and joining, expired-room recovery, and token revocation on logout.
 Either authenticated room participant may start when both are connected; starting an already active match is rejected.
 Reloading does not currently restore the previous in-memory beta token automatically. Old sessions can occupy rooms until leave/logout/expiry; reconnect behavior remains an improvement area.

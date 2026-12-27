@@ -1,3 +1,4 @@
+-- Online game state machine. Paste into Supabase SQL Editor and Run to update it; safe to run again.
 
 CREATE TABLE IF NOT EXISTS public.glep_beta_matches(
  room_id uuid PRIMARY KEY REFERENCES public.glep_beta_rooms(id) ON DELETE CASCADE,
@@ -42,8 +43,13 @@ BEGIN
    coalesce(jsonb_agg(card ORDER BY random()) FILTER(WHERE kind='fate'),'[]'::jsonb)
   INTO deck_a,deck_m,deck_f FROM (
    SELECT card_type kind,jsonb_build_object('id',id,'name',name,'type',card_type,
-    'damage',coalesce((card_data->>'damage')::integer,0),
-    'stars',CASE WHEN card_type='fate' THEN 0 ELSE coalesce((card_data->>'stars')::integer,0) END,
+    -- Damage and stars are read safely: whole numbers as-is, decimals rounded, anything else 0, so one badly typed
+    -- card can't stop every match from starting.
+    'damage',CASE WHEN btrim(card_data->>'damage')~'^-?[0-9]{1,3}$' THEN btrim(card_data->>'damage')::integer
+                  WHEN btrim(card_data->>'damage')~'^-?[0-9]{0,3}\.[0-9]+$' THEN round(btrim(card_data->>'damage')::numeric)::integer ELSE 0 END,
+    'stars',CASE WHEN card_type='fate' THEN 0
+                 WHEN btrim(card_data->>'stars')~'^-?[0-9]{1,3}$' THEN btrim(card_data->>'stars')::integer
+                 WHEN btrim(card_data->>'stars')~'^-?[0-9]{0,3}\.[0-9]+$' THEN round(btrim(card_data->>'stars')::numeric)::integer ELSE 0 END,
     'effect',coalesce(card_data->>'effect',''),'art',artwork_url,
     'element1',card_data->>'element1','element2',card_data->>'element2') card
    FROM public.glep_cards WHERE review_status='approved' AND card_type IN ('attack','modifier','fate')

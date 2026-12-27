@@ -24,6 +24,7 @@ async function rpc(fn,args){
  const r=await fetch(RPC+fn,{method:'POST',cache:'no-store',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({p_code:pass(),...args})});
  const x=await r.json().catch(()=>null);
  if(!r.ok){const m=x?.message||('HTTP '+r.status);const e=Error(/could not find the function|PGRST202/i.test(m+(x?.code||''))?'SETUP':m);throw e}
+ if(x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.error==='string')throw Error(x.error); // newer SQL answers wrong codes this way
  return x}
 
 async function load(){
@@ -75,7 +76,7 @@ function draw(){
  list.forEach((line,i)=>{const tr=make('tr');if(!line.card)tr.className='catalog-idea';
   const num=make('td','catalog-rownum',String(i+1));
   const eye=make('button','catalog-eye','👁');eye.type='button';eye.title='Preview card';eye.setAttribute('aria-label','Preview '+(value(line,'name')||'card'));eye.onclick=()=>preview(line);num.append(eye);
-  if(!line.card&&line.row&&!line.gone){const del=make('button','catalog-del','×');del.type='button';del.title='Delete this line';del.onclick=()=>deleteLine(line);num.append(del)}
+  if(!line.card&&line.row){const del=make('button','catalog-del','×');del.type='button';del.title=line.gone?'Delete this line (its card is no longer in the Deck)':'Delete this line';del.onclick=()=>deleteLine(line);num.append(del)}
   tr.append(num);
   for(const col of columns){const td=make('td',LONG[col.key]||col.locked?'catalog-long':'');if(stick&&col.key==='name')td.classList.add('catalog-sticky');
    const v=value(line,col.key);
@@ -114,7 +115,7 @@ async function addLine(){
 
 async function deleteLine(line){
  if(!confirm('Delete the line "'+(value(line,'name')||'(no name)')+'" from the catalog? This cannot be undone.'))return;
- try{await rpc('glep_catalog_delete_row',{p_row_id:line.row.id});rows=rows.filter(r=>r.id!==line.row.id);draw()}catch(e){say('Could not delete: '+e.message,true)}}
+ try{const out=await rpc('glep_catalog_delete_row',{p_row_id:line.row.id});if(out===false||out?.ok===false)throw Error(line.gone?'lines of removed cards can be deleted once the updated catalog SQL has been run.':'the line was not found.');rows=rows.filter(r=>r.id!==line.row.id);draw()}catch(e){say('Could not delete: '+e.message,true)}}
 
 // Column changes start from the latest saved list, so two people adding columns don't undo each other.
 async function changeColumns(fn,done){

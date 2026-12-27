@@ -1,0 +1,65 @@
+# Deploys the Supabase Edge Functions in backend/<name>/index.ts to the production project, so Supabase always runs
+# what's on main. Runs when a merge to main changes one of them, or by hand (Actions -> Deploy Supabase functions ->
+# Run workflow). SQL files are never run automatically: paste those into the SQL Editor yourself.
+#
+# Needs one repository secret: SUPABASE_ACCESS_TOKEN (Supabase dashboard -> Account -> Access Tokens).
+# Without it, the workflow only prints a note and deploys nothing.
+name: Deploy Supabase functions
+on:
+  push:
+    branches: [main]
+    paths: ['backend/*/index.ts']
+  workflow_dispatch:
+    inputs:
+      function:
+        description: Which function to deploy
+        type: choice
+        default: all
+        options: [all, glep-publish, glep-feedback, glep-card-master, glep-beta-rooms]
+permissions:
+  contents: read
+concurrency: supabase-deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: chfzvfyigycpkcsxbscu
+      # Only these are deployed. Each one checks codes itself, so "Verify JWT" stays off, as it is today.
+      KNOWN: glep-publish glep-feedback glep-card-master glep-beta-rooms
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Pick the functions to deploy
+        id: pick
+        env:
+          CHOSEN: ${{ inputs.function }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::notice::SUPABASE_ACCESS_TOKEN secret is not set, so nothing was deployed."
+            echo "list=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$CHOSEN" = "all" ]; then list="$KNOWN"; else list="$CHOSEN"; fi
+          else
+            changed=$(git diff --name-only HEAD^ HEAD -- 'backend/*/index.ts' | cut -d/ -f2 | sort -u)
+            list=""; for f in $changed; do case " $KNOWN " in *" $f "*) list="$list $f";; esac; done
+          fi
+          echo "Deploying:${list:- nothing}"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+      - uses: supabase/setup-cli@v1
+        if: steps.pick.outputs.list != ''
+        with:
+          version: latest
+      - name: Deploy
+        if: steps.pick.outputs.list != ''
+        env:
+          LIST: ${{ steps.pick.outputs.list }}
+        run: |
+          mkdir -p supabase/functions
+          for f in $LIST; do
+            cp -r "backend/$f" "supabase/functions/$f"
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+            echo "::notice::Deployed $f"
+          done

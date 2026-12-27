@@ -13,6 +13,7 @@ const LIVE={name:1,type:1,damage:1,stars:1,elements:1,effect:1,status:1};   // s
 const LONG={effect:1,art:1};                                              // wider columns
 const STATUS=['Ideas','In Deck'];
 const TYPE_ORDER={attack:0,modifier:1,fate:2};
+// Type and Elements cells are one-line inputs, because the browser only shows these suggestions (a datalist) on inputs.
 const SUGGEST={type:['attack','modifier','fate'],elements:['Earth','Water','Fire','Air']};
 let columns=[],rows=[],loaded=false,busy=false,sortKey='',sortDir=1;
 
@@ -82,9 +83,9 @@ function draw(){
    else if(line.card&&LIVE[col.key]){td.classList.add('catalog-live');td.textContent=v;td.title='From the Deck card. Edit it in Manage Deck.'}
    else if(col.key==='status'){const t=make('select');for(const x of STATUS){const o=make('option','',x);o.value=x;t.append(o)}t.value=STATUS.includes(v)?v:'Ideas';
     t.setAttribute('aria-label','Status for '+(value(line,'name')||'new line'));t.addEventListener('change',()=>saveCell(line,col,t));td.append(t)}
-   else{const t=make('textarea');t.rows=1;t.value=v;t.setAttribute('aria-label',col.label+' for '+(value(line,'name')||'new line'));
+   else{const t=make(SUGGEST[col.key]?'input':'textarea');if(t.tagName==='TEXTAREA')t.rows=1;else t.autocomplete='off';t.value=v;t.setAttribute('aria-label',col.label+' for '+(value(line,'name')||'new line'));
     if(SUGGEST[col.key])t.setAttribute('list','catalogList-'+col.key);
-    t.addEventListener('input',()=>fit(t));t.addEventListener('focus',()=>fit(t));
+    if(t.tagName==='TEXTAREA'){t.addEventListener('input',()=>fit(t));t.addEventListener('focus',()=>fit(t))}
     t.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();t.blur()}if(e.key==='Escape'){t.value=v;t.blur()}});
     t.addEventListener('change',()=>saveCell(line,col,t));td.append(t)}
    tr.append(td)}

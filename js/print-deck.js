@@ -19,7 +19,7 @@ const f=n=>(+n.toFixed(2)).toString();
 const creatorKey=row=>(row.creator_name||'').trim().toLowerCase()||'unknown';
 const byTypeThenName=(a,b)=>(TYPE_ORDER[a.card_type]??9)-(TYPE_ORDER[b.card_type]??9)||String(a.name).localeCompare(String(b.name));
 
-async function fetchCards(){const r=await fetch(ROOT+'/glep_cards?select=id,name,card_type,card_data,artwork_url,creator_name&review_status=eq.approved&order=created_at.desc&limit=300',{headers:{apikey:KEY}});
+async function fetchCards(){const r=await fetch(ROOT+'/glep_cards?select=id,name,card_type,card_data,artwork_url,creator_name&review_status=eq.approved&order=created_at.desc&limit=1000',{headers:{apikey:KEY}});
  if(!r.ok)throw Error('the Deck could not load (HTTP '+r.status+')');return r.json()}
 
 async function jpeg(canvas){const out=document.createElement('canvas');out.width=canvas.width;out.height=canvas.height;const x=out.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,out.width,out.height);x.drawImage(canvas,0,0);

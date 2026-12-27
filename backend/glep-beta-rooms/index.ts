@@ -10,6 +10,10 @@ const bytes=(n:number)=>crypto.getRandomValues(new Uint8Array(n));
 const hex=(a:Uint8Array)=>Array.from(a).map(x=>x.toString(16).padStart(2,"0")).join("");
 const hash=async(s:string)=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))));
 const roomCode=()=>{const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";return Array.from(bytes(6),v=>chars[v%chars.length]).join("")};
+// Wrong-code limit (backend/glep-access.sql). If that SQL hasn't been run yet, these checks quietly do nothing.
+const addrOf=(r:Request)=>r.headers.get("cf-connecting-ip")||r.headers.get("x-real-ip")||(r.headers.get("x-forwarded-for")||"").split(",").pop()!.trim()||"unknown";
+async function guardOk(addr:string){const {data,error}=await db.rpc("glep_code_allowed",{p_addr:addr});return error?true:data!==false}
+async function guardFail(addr:string){await db.rpc("glep_code_failed",{p_addr:addr,p_kind:"game"})}
 async function session(req:Request) {
  const token=req.headers.get("Authorization")?.replace(/^Bearer /i,"")??"";
  if(!/^[a-f0-9]{64}$/.test(token))return null;
@@ -25,14 +29,19 @@ Deno.serve(async(req)=>{
  const action=input?.action;
  if(action==="login"){
   if(typeof input.code!=="string"||input.code.length<6||input.code.length>100)return respond({error:"Invalid credentials"},403);
+  const addr=addrOf(req);if(!await guardOk(addr))return respond({error:"Too many wrong codes. Try again in 15 minutes."},429);
   const digest=await hash("glep-v1:"+input.code.trim().toLowerCase());
   const {data:admitted,error:limitError}=await db.rpc("glep_beta_admit_login",{p_key:digest});
   if(limitError)return respond({error:"Login temporarily unavailable"},503);
   if(!admitted)return respond({error:"Too many attempts; try again later."},429);
-  const {data:creators,error}=await db.from("glep_creator_codes").select("creator_name").eq("code_hash",digest).eq("active",true).limit(1);
+  // can_play (backend/glep-access.sql) decides who may play; until that column exists, the old Billy/Francesca rule applies.
+  let creators:any[]|null,error:any;
+  ({data:creators,error}=await db.from("glep_creator_codes").select("creator_name,can_play").eq("code_hash",digest).eq("active",true).limit(1));
+  if(error){({data:creators,error}=await db.from("glep_creator_codes").select("creator_name").eq("code_hash",digest).eq("active",true).limit(1));creators=creators?.map((c:any)=>({...c,can_play:c.creator_name==="Billy"||c.creator_name==="Francesca"}))??null}
   if(error)return respond({error:"Could not verify access"},503);
   const name=creators?.[0]?.creator_name;
-  if(name!=="Billy"&&name!=="Francesca")return respond({error:"Invalid credentials"},403);
+  if(!creators?.length){await guardFail(addr);return respond({error:"Invalid credentials"},403)}
+  if(creators[0].can_play!==true)return respond({error:"This creator code isn't set up for online play yet."},403);
   // One session per player: signing in again (new tab, new device, after closing a tab) ends that player's older sessions
   // and frees their seat, so a closed tab can't leave a "ghost" holding the room.
   const {data:old}=await db.from("glep_beta_sessions").select("id").eq("creator_name",name).gt("expires_at",new Date().toISOString());

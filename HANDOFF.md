@@ -23,6 +23,7 @@ Restore point before the redesign: branch snapshot/pre-v3-redesign-2026-10-20 (2
 - The "Check pages" workflow (tools/check-pages.mjs) syntax-checks every inline script on each PR and push to main; don't merge while it is red.
 - Merge with a merge commit (not squash) so one `git revert -m 1 <merge>` undoes a release.
 - Delete a branch once its PR is merged; snapshot/* branches are permanent restore points.
+- Supabase Edge Functions: the "Deploy Supabase functions" workflow deploys backend/<name>/index.ts to production when a merge to main changes it (needs the SUPABASE_ACCESS_TOKEN repo secret; without it nothing deploys). SQL files are never run automatically.
 
 ## Where the implementation lives
 - index.html: Card Studio, Deck, Card Master, feedback, the direct Game entry, and iframe resize messaging.
